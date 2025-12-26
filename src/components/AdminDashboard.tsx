@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useGameState } from '../hooks/useGameState';
-import { PlayCircle, RotateCcw, Trophy, Zap, RefreshCw, PauseCircle, Play } from 'lucide-react'; // YENİ: PauseCircle ve Play eklendi
+import { PlayCircle, RotateCcw, Trophy, Zap, RefreshCw, PauseCircle, Play } from 'lucide-react';
 import { soundManager } from '../utils/SoundManager';
 import { single, update, getWordsByLength, addWord } from '../lib/localDb';
 import { useCountdown } from '../hooks/useCountdown';
@@ -31,7 +31,6 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
   const currentRound = gameSession?.current_round || 1;
   const isGameFinished = currentRound >= 3;
 
-  // YENİ: Pause state yönetimi
   const isTimerPaused = gameState?.timer_active === 0 && gameState?.timer_started_at !== null;
 
   const handleTimeout = async () => {
@@ -100,24 +99,34 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
   }, [gameState?.current_word]);
 
   useEffect(() => {
-    if (gameState?.timer_active) {
-      const timeout = setTimeout(() => {
-        soundManager.startTension(1.0);
-        soundManager.startTicking();
-      }, 1000);
-      return () => clearTimeout(timeout);
-    } else {
-      soundManager.stopTicking(); // YENİ: Pause'da sadece ticking durur, tension devam eder
-      // Tension'ı durdurma, devam etsin
+    if (gameSession) {
+      soundManager.startTension(1.0);
+      soundManager.setTensionVolume(gameState?.timer_active ? 1.0 : 0.5);
     }
-    return () => {
-      soundManager.stopTension();
-      soundManager.stopTicking();
-    };
-  }, [gameState?.timer_active]);
 
-  const playCorrectDelayed = () => setTimeout(() => soundManager.playCorrect(), 1000);
-  const playWrongDelayed = () => setTimeout(() => soundManager.playWrong(), 1000);
+    if (gameState?.timer_active) {
+      soundManager.startTicking();
+      soundManager.setTensionVolume(1.0);
+    } else {
+      soundManager.stopTicking();
+      if (gameSession) {
+        soundManager.setTensionVolume(0.5);
+      }
+    }
+
+    return () => {
+      soundManager.stopAll();
+    };
+  }, [gameState?.timer_active, gameSession]);
+
+  const playCorrectDelayed = () => setTimeout(() => {
+    soundManager.playCorrect();
+    soundManager.stopTension();
+  }, 1000);
+
+  const playWrongDelayed = () => setTimeout(() => {
+    soundManager.playWrong();
+  }, 1000);
 
   const addNewWord = async () => {
     const word = newWord.trim().toUpperCase();
@@ -150,6 +159,9 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
       'session_id = ? AND group_id = ?',
       [sessionId, currentGroupId]
     );
+
+    soundManager.startTension(1.0);
+    soundManager.setTensionVolume(0.5);
   };
 
   const startTimer = async () => {
@@ -162,7 +174,6 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
     );
   };
 
-  // YENİ: Timer'ı pause yap (active=0, ama started_at kalır – kalan süre dondurulur)
   const pauseTimer = async () => {
     if (!currentGroupId) return;
     await update(
@@ -171,24 +182,22 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
       'session_id = ? AND group_id = ?',
       [sessionId, currentGroupId]
     );
-    // Ticking durur (useEffect'te), tension devam eder
   };
 
-  // YENİ: Timer'ı resume yap (active=1, started_at'ı güncelle ki kalan süre aynı olsun)
   const resumeTimer = async () => {
     if (!currentGroupId || !gameState?.timer_started_at) return;
 
     const pausedAt = new Date().getTime();
     const startedAt = new Date(gameState.timer_started_at).getTime();
-    const elapsed = pausedAt - startedAt; // Pause öncesi geçen süre
-    const remaining = 16 * 1000 - elapsed; // Kalan süre (ms)
+    const elapsed = pausedAt - startedAt;
+    const remaining = 30 * 1000 - elapsed;
 
     if (remaining <= 0) {
       handleTimeout();
       return;
     }
 
-    const newStartedAt = new Date(pausedAt - (16 * 1000 - remaining)).toISOString(); // Yeni started_at hesapla
+    const newStartedAt = new Date(pausedAt - (30 * 1000 - remaining)).toISOString();
 
     await update(
       'game_state',
@@ -196,7 +205,6 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
       'session_id = ? AND group_id = ?',
       [sessionId, currentGroupId]
     );
-    // Ticking yeniden başlar (useEffect'te)
   };
 
   const submitGuess = async () => {
@@ -210,10 +218,31 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
       return;
     }
 
-    const results = guessUpper.split('').map((l: string, i: number) => {
-      if (l === target[i]) return { letter: l, status: 'correct' };
-      if (target.includes(l)) return { letter: l, status: 'present' };
-      return { letter: l, status: 'absent' };
+    const targetCounts: Record<string, number> = {};
+    target.split('').forEach((l: string) => {
+      targetCounts[l] = (targetCounts[l] || 0) + 1;
+    });
+
+    const results = guessUpper.split('').map((l: string, i: number) => ({
+      letter: l,
+      status: target[i] === l ? 'correct' : 'temp'
+    }));
+
+    results.forEach((r: any) => {
+      if (r.status === 'correct') {
+        targetCounts[r.letter]--;
+      }
+    });
+
+    results.forEach((r: any) => {
+      if (r.status === 'temp') {
+        if (targetCounts[r.letter] > 0) {
+          r.status = 'present';
+          targetCounts[r.letter]--;
+        } else {
+          r.status = 'absent';
+        }
+      }
     });
 
     const newGuesses = [...(gameState.guesses || []), { word: guessUpper, results }];
@@ -234,7 +263,6 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
 
     if (correct) {
       playCorrectDelayed();
-      soundManager.stopTension();
       soundManager.stopTicking();
 
       const points = Math.max(0, 120 - (attempts - 1) * 20);
@@ -245,14 +273,19 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
       setTimeout(resetRound, 6000);
     } else {
       playWrongDelayed();
-      soundManager.stopTension();
       soundManager.stopTicking();
 
       if (attempts >= 6) {
         setTimeout(resetRound, 3000);
       } else {
-        // YENİ: Yanlış guess'ten sonra otomatik resume timer (800ms gecikme)
-        setTimeout(resumeTimer, 800);
+        setTimeout(async () => {
+          await update(
+            'game_state',
+            { timer_started_at: new Date().toISOString(), timer_active: 1 },
+            'session_id = ? AND group_id = ?',
+            [sessionId, currentGroupId]
+          );
+        }, 800);
       }
     }
     setGuess('');
@@ -275,6 +308,11 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
       'session_id = ? AND group_id = ?',
       [sessionId, currentGroupId]
     );
+
+    if (gameSession) {
+      soundManager.startTension(1.0);
+      soundManager.setTensionVolume(0.5);
+    }
   };
 
   const changeGroup = async (groupId: string) => {
@@ -312,7 +350,7 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
     }
   };
 
-  if (loading) return <div className="min-h-screen flex items-center justify-center text-white text-xl">Ýüklenýär...</div>;
+  if (loading) return <div className="min-h-screen flex items-center justify-center text-white text-xl">Yuklenýär...</div>;
 
   const currentLength = gameState?.current_word?.length || selectedLength;
   const guesses = gameState?.guesses || [];
@@ -381,6 +419,16 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
               </p>
               <p className="text-slate-500 text-xs mt-2">Spoiler üçin ýaşyryn</p>
             </div>
+            <div className="text-center mb-3">
+              <p className="text-lg text-slate-300">
+                Synanyşyk: {gameState?.attempts_used || 0} / 6
+                {gameState?.timer_started_at && (
+                  <span className="ml-4">
+                    | Zaman: {gameState?.timer_active ? timeRemaining : `⏸ ${timeRemaining}`}
+                  </span>
+                )}
+              </p>
+            </div>
             <div className="flex gap-2">
               {gameState?.timer_active ? (
                 <button
@@ -416,7 +464,6 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
           </div>
         </div>
 
-        {/* Söz seçici */}
         <div className="bg-slate-800/60 backdrop-blur rounded-2xl p-4 border border-slate-700">
           <h2 className="text-xl font-bold text-white mb-3 text-center">
             Söz Saýla ({selectedLength} harp)
@@ -492,12 +539,8 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
           </div>
         </div>
 
-        {/* Tahmin girişi */}
         <div className="bg-slate-800/60 backdrop-blur rounded-2xl p-4 border border-slate-700 text-center">
           <h2 className="text-2xl font-bold text-white mb-4">Admin Tahminy</h2>
-          <p className="text-lg text-slate-300 mb-3">
-            Synanyşyk sany: {gameState?.attempts_used || 0} / 6
-          </p>
           <input
             ref={inputRef}
             type="text"
@@ -510,7 +553,6 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
           />
         </div>
 
-        {/* Denenen Sözler */}
         <div className="bg-slate-800/60 backdrop-blur rounded-2xl p-4 border border-slate-700">
           <h2 className="text-2xl font-bold text-white mb-4 text-center">Denenen Sözler</h2>
           <div className="space-y-2">
@@ -542,9 +584,17 @@ export const AdminDashboard = ({ sessionId }: AdminDashboardProps) => {
               </div>
             ))}
           </div>
+
+          {gameState?.attempts_used >= 6 &&
+           !guesses[guesses.length - 1]?.results.every((r: any) => r.status === 'correct') &&
+           gameState?.current_word && (
+            <div className="mt-4 p-3 bg-red-900/50 border-2 border-red-500 rounded-lg text-center">
+              <p className="text-red-200 text-sm">Ýalňyş:</p>
+              <p className="text-red-100 text-2xl font-bold font-mono">{gameState.current_word}</p>
+            </div>
+          )}
         </div>
 
-        {/* Bal Jemleri */}
         <div className="bg-slate-800/60 backdrop-blur rounded-2xl p-4 border border-slate-700">
           <h2 className="text-2xl font-bold text-white mb-4 text-center flex items-center justify-center gap-2">
             <Trophy className="w-8 h-8 text-amber-400" />

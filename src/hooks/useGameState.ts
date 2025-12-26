@@ -1,12 +1,12 @@
 import { useEffect, useState, useCallback } from 'react';
-import { query, single, getDbVersion } from '../lib/localDb';
+import { query, single } from '../lib/localDb';
+import { initWebSocket } from '../utils/WebSocketClient';
 
 export const useGameState = (sessionId: string | null) => {
   const [gameState, setGameState] = useState<any>(null);
   const [gameSession, setGameSession] = useState<any>(null);
   const [groups, setGroups] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [lastVersion, setLastVersion] = useState(0);
 
   const load = useCallback(async () => {
     if (!sessionId) {
@@ -56,22 +56,19 @@ export const useGameState = (sessionId: string | null) => {
     }
   }, [sessionId]);
 
-  // Real-time polling (250ms)
   useEffect(() => {
     load();
 
     if (!sessionId) return;
 
-    const interval = setInterval(() => {
-      const currentVersion = getDbVersion();
-      if (currentVersion !== lastVersion) {
-        setLastVersion(currentVersion);
+    const cleanup = initWebSocket((data) => {
+      if (data.change === 'db_updated') {
         load();
       }
-    }, 250);
+    });
 
-    return () => clearInterval(interval);
-  }, [sessionId, load, lastVersion]);
+    return cleanup;
+  }, [sessionId, load]);
 
   return { gameState, gameSession, groups, loading };
-};  
+};

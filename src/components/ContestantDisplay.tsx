@@ -1,11 +1,9 @@
-// ContestantDisplay.tsx - GÜNCELLENMİŞ VERSİYON (Söz Tapyldy ekranı 3 saniye sonra kaybolur + arka plan daha görünür)
-
 import { useGameState } from '../hooks/useGameState';
 import { useCountdown } from '../hooks/useCountdown';
 import { Trophy, Clock } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { update } from '../lib/localDb';
-import { useEffect, useState } from 'react'; // YENİ: useState ve useEffect eklendi
+import { useEffect, useState } from 'react';
 
 interface ContestantDisplayProps {
   sessionId: string;
@@ -13,6 +11,9 @@ interface ContestantDisplayProps {
 
 export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
   const { gameState, gameSession, groups, loading } = useGameState(sessionId);
+  const [showSuccessOverlay, setShowSuccessOverlay] = useState(false);
+  const [showFailedOverlay, setShowFailedOverlay] = useState(false);
+  const [failedWord, setFailedWord] = useState<string | null>(null);
 
   const handleTimeout = async () => {
     if (!gameState || !gameSession?.current_group_id) return;
@@ -64,21 +65,22 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
 
   const guesses = gameState?.guesses || [];
 
-  // Kelime bulundu mu?
   const rawWordFound =
     guesses.length > 0 &&
     guesses[guesses.length - 1]?.results.every(
       (r: any) => r.status === 'correct'
     );
 
-  // YENİ: Kelime bulunduktan 3 saniye sonra otomatik olarak gizle
-  const [showSuccessOverlay, setShowSuccessOverlay] = useState(false);
+  const wordFailed =
+    gameState?.attempts_used >= 6 &&
+    !rawWordFound &&
+    gameState?.current_word;
 
   useEffect(() => {
     if (rawWordFound) {
       setShowSuccessOverlay(true);
+      setFailedWord(null);
 
-      // 3 saniye sonra overlay'i gizle
       const timer = setTimeout(() => {
         setShowSuccessOverlay(false);
       }, 3000);
@@ -88,6 +90,21 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
       setShowSuccessOverlay(false);
     }
   }, [rawWordFound]);
+
+  useEffect(() => {
+    if (wordFailed) {
+      setShowFailedOverlay(true);
+      setFailedWord(gameState.current_word);
+
+      const timer = setTimeout(() => {
+        setShowFailedOverlay(false);
+      }, 3000);
+
+      return () => clearTimeout(timer);
+    } else if (!gameState?.current_word) {
+      setFailedWord(null);
+    }
+  }, [wordFailed, gameState?.current_word]);
 
   const firstLetter = gameState?.current_word
     ? gameState.current_word[0].toUpperCase()
@@ -107,7 +124,7 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
   if (loading) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-slate-900 text-white text-2xl">
-        🔄 Ýüklenýär...
+        Ýüklenýär...
       </div>
     );
   }
@@ -115,7 +132,7 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
   if (!gameSession) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-slate-900 text-white text-xl">
-        ⚠️ Oýun tapylmady
+        Oýun tapylmady
       </div>
     );
   }
@@ -123,7 +140,6 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
   return (
     <div className="min-h-dvh bg-gradient-to-br from-slate-900 via-blue-900 to-slate-900 flex flex-col p-4 md:p-6">
 
-      {/* TIMER */}
       {gameState?.timer_active && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 md:top-8 md:left-auto md:right-8 md:translate-x-0 z-40">
           <div className="flex items-center gap-4 px-8 py-4 rounded-3xl bg-blue-600 border-4 border-blue-400 shadow-2xl">
@@ -137,7 +153,6 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
 
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-8 items-start mt-20 md:mt-0">
 
-        {/* SOL - SKOR TABLOSU */}
         <div className="bg-slate-800/60 backdrop-blur-xl rounded-3xl border-4 border-slate-700/50 p-6 md:p-8 shadow-2xl">
           <div className="flex items-center gap-4 mb-6">
             <Trophy className="w-10 h-10 text-amber-400" />
@@ -166,9 +181,15 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
               </div>
             ))}
           </div>
+
+          {failedWord && !showFailedOverlay && (
+            <div className="mt-6 p-4 bg-red-900/50 border-4 border-red-500 rounded-2xl text-center animate-pulse">
+              <p className="text-red-200 text-sm mb-1">Ýalňyş:</p>
+              <p className="text-red-100 text-3xl font-black font-mono tracking-wider">{failedWord}</p>
+            </div>
+          )}
         </div>
 
-        {/* ORTA - OYUN ALANI */}
         <div className="flex flex-col items-center gap-8 lg:gap-12">
           <h1 className="text-4xl md:text-5xl font-black text-white text-center">
             SÖZ DARAGTY
@@ -228,11 +249,9 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
           </motion.div>
         </div>
 
-        {/* SAĞ BOŞLUK */}
         <div className="hidden lg:block" />
       </div>
 
-      {/* SÖZ TAPYLDY OVERLAY - SADECE 3 SANİYE GÖSTERİLİR */}
       <AnimatePresence>
         {showSuccessOverlay && gameState?.current_word && (
           <motion.div
@@ -240,26 +259,26 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.5 }}
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 backdrop-blur-md" // Daha şeffaf ve blur artırıldı
+            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 backdrop-blur-md"
           >
             <motion.div
               initial={{ scale: 0.7, y: 50 }}
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.7, y: -50, opacity: 0 }}
-              transition={{ 
-                type: "spring", 
-                damping: 20, 
+              transition={{
+                type: "spring",
+                damping: 20,
                 stiffness: 120
               }}
               className="bg-gradient-to-br from-green-600 to-emerald-700 p-10 md:p-16 rounded-3xl text-white text-center shadow-2xl border-4 border-green-300"
             >
-              <motion.h2 
+              <motion.h2
                 initial={{ scale: 0 }}
                 animate={{ scale: 1 }}
                 transition={{ delay: 0.2 }}
                 className="text-5xl md:text-7xl font-black mb-8 drop-shadow-2xl"
               >
-                SÖZ TAPYLDY! 🎉
+                SÖZ TAPYLDY!
               </motion.h2>
               <div className="flex justify-center gap-5 md:gap-8 flex-wrap">
                 {gameState.current_word.toUpperCase().split('').map((letter: string, i: number) => (
@@ -269,6 +288,52 @@ export const ContestantDisplay = ({ sessionId }: ContestantDisplayProps) => {
                     animate={{ scale: 1, rotateY: 0 }}
                     transition={{ delay: 0.4 + i * 0.12, type: "spring", stiffness: 200 }}
                     className="w-16 h-16 md:w-24 md:h-24 bg-white text-green-700 text-5xl md:text-7xl font-black flex items-center justify-center rounded-2xl shadow-2xl border-4 border-green-300"
+                  >
+                    {letter}
+                  </motion.div>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showFailedOverlay && failedWord && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.5 }}
+            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ scale: 0.7, y: 50 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.7, y: -50, opacity: 0 }}
+              transition={{
+                type: "spring",
+                damping: 20,
+                stiffness: 120
+              }}
+              className="bg-gradient-to-br from-red-600 to-red-800 p-10 md:p-16 rounded-3xl text-white text-center shadow-2xl border-4 border-red-300"
+            >
+              <motion.h2
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ delay: 0.2 }}
+                className="text-4xl md:text-6xl font-black mb-8 drop-shadow-2xl"
+              >
+                SÖZ {failedWord.toUpperCase()} BOLMALYDY!
+              </motion.h2>
+              <div className="flex justify-center gap-5 md:gap-8 flex-wrap">
+                {failedWord.toUpperCase().split('').map((letter: string, i: number) => (
+                  <motion.div
+                    key={i}
+                    initial={{ scale: 0, rotateY: 180 }}
+                    animate={{ scale: 1, rotateY: 0 }}
+                    transition={{ delay: 0.4 + i * 0.12, type: "spring", stiffness: 200 }}
+                    className="w-16 h-16 md:w-24 md:h-24 bg-white text-red-700 text-5xl md:text-7xl font-black flex items-center justify-center rounded-2xl shadow-2xl border-4 border-red-300"
                   >
                     {letter}
                   </motion.div>

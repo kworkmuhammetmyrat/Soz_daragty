@@ -115,6 +115,12 @@ class SoundManager {
     this.tensionSound?.stop();
   }
 
+  setTensionVolume(volume: number) {
+    if (this.tensionSound) {
+      this.tensionSound.volume(volume);
+    }
+  }
+
   stopAll() {
     Howler.stop();
     this.stopTicking();

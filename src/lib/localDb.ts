@@ -1,5 +1,6 @@
 import initSqlJs from 'sql.js';
 import localforage from 'localforage';
+import { sendUpdate } from '../utils/WebSocketClient';
 
 let db: any = null;
 let dbVersion = 0;
@@ -21,6 +22,7 @@ const incrementVersion = () => {
   dbVersion++;
   localStorage.setItem('dbVersion', dbVersion.toString());
   if (broadcast) broadcast.postMessage('db-updated');
+  sendUpdate({ change: 'db_updated', timestamp: Date.now() });
 };
 
 export const getDbVersion = () => dbVersion;
